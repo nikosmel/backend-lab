@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Backend Lab</title>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 40px 16px;
+        }
+
+        h1 { font-size: 1.5rem; margin-bottom: 32px; color: #7dd3fc; letter-spacing: 1px; }
+
+        .card {
+            background: #1e293b;
+            border: 1px solid #334155;
+            border-radius: 10px;
+            padding: 28px;
+            width: 100%;
+            max-width: 440px;
+            margin-bottom: 24px;
+        }
+
+        .card h2 { font-size: 1rem; color: #94a3b8; margin-bottom: 20px; text-transform: uppercase; letter-spacing: 1px; }
+
+        input {
+            width: 100%;
+            padding: 10px 14px;
+            margin-bottom: 12px;
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            color: #e2e8f0;
+            font-size: 0.95rem;
+        }
+
+        input:focus { outline: none; border-color: #7dd3fc; }
+
+        button {
+            width: 100%;
+            padding: 10px;
+            background: #0369a1;
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-size: 0.95rem;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+
+        button:hover { background: #0284c7; }
+        button:disabled { background: #334155; cursor: not-allowed; }
+
+        .info { font-size: 0.8rem; color: #64748b; margin-top: 12px; word-break: break-all; }
+        .info span { color: #7dd3fc; }
+
+        .response {
+            background: #0f172a;
+            border: 1px solid #334155;
+            border-radius: 6px;
+            padding: 12px;
+            margin-top: 14px;
+            font-size: 0.82rem;
+            color: #94a3b8;
+            white-space: pre-wrap;
+            word-break: break-all;
+            max-height: 220px;
+            overflow-y: auto;
+            display: none;
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 99px;
+            font-size: 0.75rem;
+            margin-left: 8px;
+        }
+
+        .badge.ok  { background: #14532d; color: #4ade80; }
+        .badge.err { background: #450a0a; color: #f87171; }
+
+        .hidden { display: none; }
+
+        #apiSection { display: none; }
+    </style>
+</head>
+<body>
+
+<h1>Backend Lab</h1>
+
+<!-- Login -->
+<div class="card">
+    <h2>Login</h2>
+    <input id="username" type="text" placeholder="Username" value="nikos" />
+    <input id="password" type="password" placeholder="Password" />
+    <button id="loginBtn" onclick="login()">Login</button>
+    <div class="info hidden" id="loginInfo">
+        Logged in as <span id="loggedUser"></span>
+        &nbsp;|&nbsp; role: <span id="loggedRole"></span>
+        &nbsp;|&nbsp; expires in <span id="expiresIn"></span>s
+    </div>
+</div>
+
+<!-- API -->
+<div class="card" id="apiSection">
+    <h2>Tasks API</h2>
+
+    <button onclick="callApi('GET', '/tasks')">GET /tasks</button>
+    <div class="response" id="resp-get-all"></div>
+
+    <br/>
+
+    <button onclick="callApi('POST', '/tasks', { title: 'New Task', description: 'Created from UI', status: 'TODO' })">
+        POST /tasks &nbsp; <small>(admin only)</small>
+    </button>
+    <div class="response" id="resp-post"></div>
+
+    <br/>
+
+    <div style="display:flex; gap:8px; margin-bottom:12px;">
+        <input id="taskId" type="number" placeholder="Task ID" style="margin:0;" />
+        <button onclick="callApi('DELETE', '/tasks/' + document.getElementById('taskId').value)" style="width:auto; padding: 10px 18px;">
+            DELETE
+        </button>
+    </div>
+    <div class="response" id="resp-delete"></div>
+</div>
+
+<script>
+    const KC = 'http://localhost:8180/realms/backend-lab/protocol/openid-connect/token';
+    const API = 'http://localhost:8080';
+    let token = null;
+
+    async function login() {
+        const username = document.getElementById('username').value;
+        const password = document.getElementById('password').value;
+        document.getElementById('loginBtn').disabled = true;
+
+        try {
+            const res = await fetch(KC, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: `grant_type=password&client_id=quarkus-lab&username=${encodeURIComponent(username)}&password=${encodeURIComponent(password)}`
+            });
+
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error_description || data.error);
+
+            token = data.access_token;
+            const payload = JSON.parse(atob(token.split('.')[1]));
+            const roles = payload.resource_access?.['quarkus-lab']?.roles ?? payload.realm_access?.roles ?? [];
+
+            document.getElementById('loggedUser').textContent = payload.preferred_username;
+            document.getElementById('loggedRole').textContent = roles.join(', ') || 'none';
+            document.getElementById('expiresIn').textContent = data.expires_in;
+            document.getElementById('loginInfo').classList.remove('hidden');
+            document.getElementById('apiSection').style.display = 'block';
+        } catch (e) {
+            alert('Login failed: ' + e.message);
+        } finally {
+            document.getElementById('loginBtn').disabled = false;
+        }
+    }
+
+    async function callApi(method, path, body) {
+        const respId = {
+            'GET /tasks':       'resp-get-all',
+            'POST /tasks':      'resp-post',
+            'DELETE':           'resp-delete'
+        }[method === 'DELETE' ? 'DELETE' : `${method} ${path}`] || 'resp-get-all';
+
+        const el = document.getElementById(respId) ?? document.getElementById('resp-delete');
+        el.style.display = 'block';
+        el.textContent = 'Loading...';
+
+        try {
+            const res = await fetch(API + path, {
+                method,
+                headers: {
+                    'Authorization': 'Bearer ' + token,
+                    'Content-Type': 'application/json'
+                },
+                body: body ? JSON.stringify(body) : undefined
+            });
+
+            const text = await res.text();
+            let display;
+            try { display = JSON.stringify(JSON.parse(text), null, 2); } catch { display = text; }
+
+            el.textContent = `${res.status} ${res.statusText}\n\n${display}`;
+        } catch (e) {
+            el.textContent = 'Error: ' + e.message;
+        }
+    }
+</script>
+
+</body>
+</html>
